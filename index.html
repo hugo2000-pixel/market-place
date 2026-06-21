@@ -1,0 +1,56 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Market Signal</title>
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body>
+  <script>
+    window.ENV = {
+      ALPHA_VANTAGE_KEY: '9NYPR8CGQ6E2JJWS',
+      NEWS_API_KEY: '8efa6ec78564442e8a93192e24865650',
+      POLYGON_KEY: 'DKSXpPbukuqK0gEHIxjMW34zfBswynDn',
+    };
+    window.FIREBASE_CONFIG = {
+      apiKey: "AIzaSyBKDoKLyZN8pgIHv6jKbHblf0Lp0LdmTek",
+      authDomain: "market-signal-bd52e.firebaseapp.com",
+      projectId: "market-signal-bd52e",
+      storageBucket: "market-signal-bd52e.firebasestorage.app",
+      messagingSenderId: "828318820722",
+      appId: "1:828318820722:web:ddda098e17111080ab15eb"
+    };
+  </script>
+
+  <div class="app-shell">
+    <header class="topbar">
+      <div class="brand">
+        <span>Market</span>
+        <strong>Signal</strong>
+      </div>
+      <form id="search-form" class="search-form">
+        <input id="search-input" type="text" placeholder="Search ticker or crypto id (AAPL, BTC)" autocomplete="off" />
+        <button type="submit">Search</button>
+      </form>
+    </header>
+
+    <main class="content-grid">
+      <section class="main-panel">
+        <div id="feedback" class="feedback hidden"></div>
+        <div id="signal-card" class="signal-card hidden"></div>
+      </section>
+
+      <aside class="watchlist-panel">
+        <div class="watchlist-header">
+          <h2>Watchlist</h2>
+          <p>Saved tickers auto-refresh on page load.</p>
+        </div>
+        <div id="watchlist-container" class="watchlist-container"></div>
+      </aside>
+    </main>
+  </div>
+
+  <script type="module" src="app.js"></script>
+</body>
+</html>
