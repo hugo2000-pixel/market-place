@@ -5,6 +5,7 @@ import { fetchStockSignal } from './api/stocks.js';
 import { fetchSentimentScore } from './api/sentiment.js';
 import { buildSignal } from './signals/engine.js';
 import { saveToWatchlist, getWatchlist, removeFromWatchlist } from './firebase/watchlist.js';
+import { signInWithGoogle, signOutUser, onUserChanged } from './firebase/auth.js';
 
 const cryptoIds = new Set(['bitcoin', 'ethereum', 'solana', 'dogecoin', 'litecoin', 'ripple', 'cardano', 'polkadot', 'chainlink', 'doge', 'btc', 'eth', 'sol', 'ltc']);
 const searchForm = document.getElementById('search-form');
@@ -12,8 +13,14 @@ const searchInput = document.getElementById('search-input');
 const signalCard = document.getElementById('signal-card');
 const watchlistContainer = document.getElementById('watchlist-container');
 const feedback = document.getElementById('feedback');
+const loginButton = document.getElementById('login-button');
+const logoutButton = document.getElementById('logout-button');
+const userProfile = document.getElementById('user-profile');
+const userAvatar = document.getElementById('user-avatar');
+const userName = document.getElementById('user-name');
 
 let currentSignalData = null;
+let currentUserUid = null;
 
 searchForm.addEventListener('submit', async (event) => {
   event.preventDefault();
@@ -22,8 +29,29 @@ searchForm.addEventListener('submit', async (event) => {
   await handleSearch(query);
 });
 
-window.addEventListener('DOMContentLoaded', async () => {
-  await renderWatchlist();
+loginButton.addEventListener('click', async (event) => {
+  event.preventDefault();
+  clearFeedback();
+  try {
+    await signInWithGoogle();
+  } catch (error) {
+    console.error('[MarketSignal][app] login error:', error);
+    renderFeedback('La connexion Google a échoué.', 'error');
+  }
+});
+
+logoutButton.addEventListener('click', async (event) => {
+  event.preventDefault();
+  try {
+    await signOutUser();
+  } catch (error) {
+    console.error('[MarketSignal][app] logout error:', error);
+    renderFeedback('Impossible de te déconnecter.', 'error');
+  }
+});
+
+window.addEventListener('DOMContentLoaded', () => {
+  onUserChanged(handleAuthStateChanged);
 });
 
 function isCrypto(query) {
@@ -122,8 +150,6 @@ async function handleSearch(query) {
 }
 
 function renderSignalCard(data) {
-  // garde-fou : si l'engine n'a pas renvoyé de signal, on retombe sur NEUTRAL
-  // au lieu de crasher sur .toLowerCase() d'un undefined.
   if (!data.signal) {
     data.signal = data.bias || 'NEUTRAL';
   }
@@ -131,7 +157,6 @@ function renderSignalCard(data) {
   const signalClass = data.signal.toLowerCase();
   const emoji = getSignalEmoji(data.signal);
 
-  // factors normalisés par le moteur desk
   const factors = data.factors || [];
   const reasonsMarkup = factors.length
     ? factors.map((f) => `
@@ -141,7 +166,6 @@ function renderSignalCard(data) {
         </li>`).join('')
     : '<li class="reason-item neutral">– Pas assez de données pour un signal fiable.</li>';
 
-  // Barres de probabilité des scénarios (pensée probabiliste du desk)
   const scenarios = data.scenarios || [];
   const scenarioMarkup = scenarios.length
     ? scenarios.map((s) => {
@@ -163,6 +187,13 @@ function renderSignalCard(data) {
   const verdict = getVerdict(data);
   const finalVerdict = getFinalVerdict(data);
   const scoreDisplay = typeof data.score === 'number' ? data.score.toFixed(2) : data.score;
+  const change7dMarkup = data.change7d !== null && data.change7d !== undefined
+    ? `
+      <div class="bar-label">
+        <span>Tendance 7 jours</span>
+        <span>${formatChange(data.change7d)}</span>
+      </div>`
+    : '';
 
   signalCard.innerHTML = `
     <div class="card-header">
@@ -211,11 +242,7 @@ function renderSignalCard(data) {
         <div class="bar-fill sentiment" style="width: ${((data.sentimentScore + 1) / 2) * 100}%"></div>
       </div>
 
-      ${data.change7d !== null && data.change7d !== undefined ? `
-      <div class="bar-label">
-        <span>Tendance 7 jours</span>
-        <span>${formatChange(data.change7d)}</span>
-      </div>` : ''}
+      ${change7dMarkup}
     </div>
 
     <div class="confidence-row">
@@ -233,15 +260,21 @@ function renderSignalCard(data) {
     </div>
   `;
 
-  document.getElementById('save-watchlist-button').addEventListener('click', async () => {
+  document.getElementById('save-watchlist-button').addEventListener('click', () => {
     if (!currentSignalData) return;
-    try {
-      await saveToWatchlist(currentSignalData.ticker, currentSignalData.type);
-      await renderWatchlist();
-      renderFeedback(`${currentSignalData.ticker.toUpperCase()} ajouté à la watchlist.`, 'success');
-    } catch (error) {
-      renderFeedback('Impossible de sauvegarder. Vérifie la config Firebase.');
+    if (!currentUserUid) {
+      renderFeedback("Connecte-toi d'abord pour sauvegarder.", 'info');
+      return;
     }
+    saveToWatchlist(currentUserUid, currentSignalData.ticker, currentSignalData.type)
+      .then(() => renderWatchlist())
+      .then(() => {
+        renderFeedback(`${currentSignalData.ticker.toUpperCase()} ajouté à la watchlist.`, 'success');
+      })
+      .catch((error) => {
+        console.error('[MarketSignal][app] save watchlist error:', error);
+        renderFeedback('Impossible de sauvegarder. Vérifie la config Firebase.');
+      });
   });
 
   signalCard.classList.remove('hidden');
@@ -252,10 +285,8 @@ function getVerdict(data) {
   const name = ticker.toUpperCase();
   const lines = [];
 
-  // 1. Contexte / régime — l'analyste pose le décor avant tout.
   if (regime) lines.push(`Contexte : ${name} évolue dans un marché en ${regime}.`);
 
-  // 2. Scénario dominant + sa probabilité.
   if (scenarios && scenarios.length) {
     const top = scenarios[0];
     lines.push(`Scénario le plus probable : ${top.name.toLowerCase()} (${top.prob}%) — moteur principal : ${top.driver}.`);
@@ -264,34 +295,25 @@ function getVerdict(data) {
     lines.push(`Répartition des scénarios : ${dist}.`);
   }
 
-  // 3. Niveaux clés et thèse d'invalidation (risque/rendement).
   if (keyLevels && keyLevels.trigger && keyLevels.invalidation) {
     lines.push(`Niveaux à surveiller : franchissement de $${keyLevels.trigger} → momentum haussier confirmé ; cassure de $${keyLevels.invalidation} → thèse invalidée, sortie.`);
   }
 
-  // 4. Cohérence interne des signaux.
   if (typeof agreement === 'number') {
     const accord = agreement > 0.7 ? 'Les indicateurs sont largement alignés' : agreement > 0.4 ? 'Les indicateurs sont partiellement alignés' : 'Les indicateurs se contredisent — signal peu fiable';
     lines.push(`${accord} (cohérence ${(agreement * 100).toFixed(0)}%).`);
   }
 
-  // 5. Lecture du desk.
   const deskRead = bias === 'UP'
     ? `Lecture du desk : biais acheteur, conviction ${conviction}%. Configuration favorable tant que le support tient, mais on attend la confirmation au-dessus du trigger avant de surpondérer.`
     : bias === 'DOWN'
-    ? `Lecture du desk : biais vendeur, conviction ${conviction}%. Le rapport risque/rendement penche du mauvais côté ici — on évite ou on allège.`
+    ? `Lecture du desk : biais vendeur, conviction ${conviction}%. Le rapport risque/rendement penche du mauvais côté ici — on évite ou on allége.`
     : `Lecture du desk : pas d'edge directionnel (conviction ${conviction}%). On reste à l'écart, on laisse le marché choisir une direction avant d'agir.`;
   lines.push(deskRead);
 
   return lines.join(' ');
 }
 
-/**
- * Verdict final synthétique : une phrase tranchée MONTER / BAISSER / STAGNER.
- * La formulation est graduée selon la conviction pour rester honnête :
- *  - conviction faible → "léger penchant", on ne sur-vend pas un signal fragile
- *  - conviction forte → formulation directe
- */
 function getFinalVerdict(data) {
   const { bias, conviction, scenarios, ticker } = data;
   const name = ticker.toUpperCase();
@@ -320,8 +342,13 @@ function getFinalVerdict(data) {
 }
 
 async function renderWatchlist() {
+  if (!currentUserUid) {
+    watchlistContainer.innerHTML = '<div class="warning-badge">Connecte-toi pour sauvegarder ta watchlist.</div>';
+    return;
+  }
+
   watchlistContainer.innerHTML = '<p style="color:#8888aa;font-size:13px;">Chargement de la watchlist...</p>';
-  const entries = await getWatchlist();
+  const entries = await getWatchlist(currentUserUid);
 
   if (entries.length === 0) {
     watchlistContainer.innerHTML = '<p style="color:#8888aa;font-size:13px;">Aucun ticker sauvegardé. Cherche-en un et ajoute-le.</p>';
@@ -377,10 +404,26 @@ async function renderWatchlist() {
     }
 
     card.querySelector('button').addEventListener('click', async () => {
-      await removeFromWatchlist(entry.id);
+      await removeFromWatchlist(currentUserUid, entry.id);
       await renderWatchlist();
     });
 
     watchlistContainer.appendChild(card);
   });
+}
+
+function handleAuthStateChanged(user) {
+  currentUserUid = user ? user.uid : null;
+  if (user) {
+    loginButton.classList.add('hidden');
+    userProfile.classList.remove('hidden');
+    userAvatar.src = user.photoURL || 'https://www.gstatic.com/firebasejs/ui/2.0.0/images/auth/google.svg';
+    userAvatar.alt = user.displayName ? `Photo de ${user.displayName}` : 'Avatar utilisateur';
+    userName.textContent = user.displayName || user.email || 'Utilisateur';
+    renderWatchlist();
+  } else {
+    loginButton.classList.remove('hidden');
+    userProfile.classList.add('hidden');
+    watchlistContainer.innerHTML = '<div class="warning-badge">Connecte-toi pour sauvegarder ta watchlist.</div>';
+  }
 }

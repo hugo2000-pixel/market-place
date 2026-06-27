@@ -1,14 +1,25 @@
 import { collection, addDoc, getDocs, deleteDoc, doc } from 'https://www.gstatic.com/firebasejs/10.12.0/firebase-firestore.js';
 import { db } from './config.js';
 
-export async function saveToWatchlist(ticker, type) {
+function ensureUser(uid) {
+  if (!uid) {
+    throw new Error('[MarketSignal][watchlist] utilisateur non connecté. Connecte-toi pour gérer ta watchlist.');
+  }
+}
+
+function getUserWatchlistCollection(uid) {
+  return collection(db, 'users', uid, 'watchlist');
+}
+
+export async function saveToWatchlist(uid, ticker, type) {
   'use strict';
+  ensureUser(uid);
   try {
-    const watchlistRef = collection(db, 'watchlist');
+    const watchlistRef = getUserWatchlistCollection(uid);
     const result = await addDoc(watchlistRef, {
       ticker,
       type,
-      savedAt: new Date().toISOString()
+      savedAt: new Date().toISOString(),
     });
     return { id: result.id, ticker, type };
   } catch (error) {
@@ -17,10 +28,11 @@ export async function saveToWatchlist(ticker, type) {
   }
 }
 
-export async function getWatchlist() {
+export async function getWatchlist(uid) {
   'use strict';
+  ensureUser(uid);
   try {
-    const watchlistRef = collection(db, 'watchlist');
+    const watchlistRef = getUserWatchlistCollection(uid);
     const snapshot = await getDocs(watchlistRef);
     return snapshot.docs.map((docItem) => ({ id: docItem.id, ...docItem.data() }));
   } catch (error) {
@@ -29,10 +41,11 @@ export async function getWatchlist() {
   }
 }
 
-export async function removeFromWatchlist(docId) {
+export async function removeFromWatchlist(uid, docId) {
   'use strict';
+  ensureUser(uid);
   try {
-    const itemRef = doc(db, 'watchlist', docId);
+    const itemRef = doc(db, 'users', uid, 'watchlist', docId);
     await deleteDoc(itemRef);
     return true;
   } catch (error) {

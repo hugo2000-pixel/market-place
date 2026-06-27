@@ -29,10 +29,20 @@
         <span>Market</span>
         <strong>Signal</strong>
       </div>
-      <form id="search-form" class="search-form">
-        <input id="search-input" type="text" placeholder="Search ticker or crypto id (AAPL, BTC)" autocomplete="off" />
-        <button type="submit">Search</button>
-      </form>
+      <div class="header-actions">
+        <form id="search-form" class="search-form">
+          <input id="search-input" type="text" placeholder="Search ticker or crypto id (AAPL, BTC)" autocomplete="off" />
+          <button type="submit">Search</button>
+        </form>
+        <div class="auth-actions">
+          <button id="login-button" class="button-google">Se connecter avec Google</button>
+          <div id="user-profile" class="user-profile hidden">
+            <img id="user-avatar" src="" alt="Avatar utilisateur" />
+            <span id="user-name"></span>
+            <button id="logout-button" class="button-secondary">Déconnexion</button>
+          </div>
+        </div>
+      </div>
     </header>
 
     <main class="content-grid">
